@@ -12,6 +12,7 @@
     statuses: [],
     finances: [],
     payments: [],
+    botResults: [],
     search: '',
     pendingPfxOrganizationId: null,
     lastUserId: null,
@@ -137,7 +138,7 @@
   function setTab(tab) {
     state.tab = tab;
     $$('.nav-item').forEach(button => button.classList.toggle('active', button.dataset.tab === tab));
-    const names = { dashboard: 'Dashboard', organizations: 'Tashkilotlar', reports: 'Hisobotlar nazorati', finance: 'Moliyaviy holat' };
+    const names = { dashboard: 'Dashboard', organizations: 'Tashkilotlar', reports: 'Hisobotlar nazorati', finance: 'Moliyaviy holat', bot: 'Bot natijalari' };
     view.heading.textContent = names[tab] || 'Dashboard';
     $('#sidebar').classList.remove('open');
     renderPage();
@@ -182,6 +183,7 @@
     state.statuses = requireResult(await state.client.from('report_statuses').select('*').eq('period_key', state.period), 'Hisobot holatlarini olish') || [];
     state.finances = await fetchAllRows(() => state.client.from('monthly_finances').select('*').order('period_key', { ascending: false }), 'Moliyaviy yozuvlarni olish');
     state.payments = await fetchAllRows(() => state.client.from('payments').select('*').order('paid_at', { ascending: false }), 'To‘lovlarni olish');
+    state.botResults = requireResult(await state.client.from('bot_results').select('*').eq('period_key', state.period), 'Bot natijalarini olish') || [];
     renderPage();
   }
 
@@ -262,6 +264,7 @@
     else if (state.tab === 'organizations') renderOrganizations();
     else if (state.tab === 'reports') renderReports();
     else if (state.tab === 'finance') renderFinance();
+    else if (state.tab === 'bot') renderBot();
   }
 
   function renderDashboard() {
@@ -339,6 +342,56 @@
       <div class="panel"><div class="panel-head"><div><h2>Hisobotlar ro‘yxati</h2><p>${rows.length} ta faol hisobot turi · Davr: ${escapeHtml(formatPeriod(state.period))}</p></div><button class="btn btn-light" data-action="reload-data">↻ Yangilash</button></div>
       ${tableShell(['Tashkilot', 'Soliq turi / hisobot', 'Hisobot davri', 'Topshirish muddati', 'Holat', 'Belgilash'], tableRows, 'Hisobot turlari belgilanmagan', 'Tashkilotlar bo‘limiga kirib, har bir tashkilot uchun topshiriladigan hisobotlarni tanlang.')}
       <div class="table-footer"><span>Hisobotlar faqat o‘zingiz belgilaganingizda topshirilgan deb hisoblanadi.</span><span class="table-count">${rows.filter(row => row.status.submitted).length} / ${rows.length} topshirilgan</span></div></div>`;
+  }
+
+  function renderBot() {
+    const meta = {
+      'BAJARILDI': ['Topshirildi', 'status-success'],
+      "QO'LDA TEKSHIRING": ['Tekshirish kerak', 'status-warning'],
+      'XATO': ['Xato', 'status-danger'],
+      "o'tkazildi": ['O‘tkazildi', 'status-neutral'],
+      'KIRILDI': ['Kirildi', 'status-neutral']
+    };
+    const badge = natija => {
+      const m = meta[natija] || [natija || 'Noma’lum', 'status-neutral'];
+      return `<span class="status ${m[1]}">${escapeHtml(m[0])}</span>`;
+    };
+    const results = state.botResults || [];
+    const byStir = new Map(results.map(r => [String(r.stir), r]));
+    const used = new Set();
+    const rows = [];
+    [...state.organizations].sort((a, b) => a.name.localeCompare(b.name)).forEach(org => {
+      const r = byStir.get(String(org.inn));
+      if (r) used.add(String(org.inn));
+      rows.push(`<tr>
+        <td><span class="cell-primary">${escapeHtml(org.name)}</span><span class="cell-secondary">STIR: ${escapeHtml(org.inn)}</span></td>
+        <td>${r ? badge(r.natija) : '<span class="status status-neutral">Bot natijasi yo‘q</span>'}</td>
+        <td>${r ? escapeHtml(r.hisobot || '—') : '—'}</td>
+        <td>${r ? escapeHtml(r.tolovlar || '—') : '—'}</td>
+        <td>${r ? escapeHtml(r.izoh || '—') : '—'}</td>
+        <td>${r ? escapeHtml(r.vaqt || '—') : '—'}</td>
+      </tr>`);
+    });
+    results.filter(r => !used.has(String(r.stir))).forEach(r => rows.push(`<tr>
+        <td><span class="cell-primary">${escapeHtml(r.firma_nomi || 'Nomsiz')}</span><span class="cell-secondary">STIR: ${escapeHtml(r.stir)} · panelda yo‘q</span></td>
+        <td>${badge(r.natija)}</td>
+        <td>${escapeHtml(r.hisobot || '—')}</td>
+        <td>${escapeHtml(r.tolovlar || '—')}</td>
+        <td>${escapeHtml(r.izoh || '—')}</td>
+        <td>${escapeHtml(r.vaqt || '—')}</td>
+      </tr>`));
+    const count = n => results.filter(r => r.natija === n).length;
+    view.content.innerHTML = `
+      <div class="page-intro"><div><p class="eyebrow">BOT NATIJALARI</p><h1>Bot natijalari</h1><p>Bot tomonidan bajarilgan hisobot va to‘lovlarning holati. Excel ochish shart emas.</p></div></div>
+      <section class="stats-grid">
+        ${statCard('Topshirildi', count('BAJARILDI'), '✓', 'Bot topshirgan firmalar', 'success')}
+        ${statCard('Tekshirish kerak', count("QO'LDA TEKSHIRING"), '!', 'Qo‘lda ko‘rib chiqing', 'warning')}
+        ${statCard('Xato', count('XATO'), '×', 'Qayta urinish kerak', 'danger')}
+        ${statCard('Natijasi yo‘q', (state.organizations.length - used.size), '◷', 'Bot hali ishlamagan firmalar', 'accent')}
+      </section>
+      <div class="panel"><div class="panel-head"><div><h2>Firmalar bo‘yicha natija</h2><p>Davr: ${escapeHtml(formatPeriod(state.period))}</p></div><button class="btn btn-light" data-action="reload-data">↻ Yangilash</button></div>
+      ${tableShell(['Firma', 'Natija', 'JShDS hisoboti', 'To‘lovlar (36 / 46 / 101)', 'Izoh', 'Vaqt'], rows, 'Bot natijalari yo‘q', 'Bot ishlagandan keyin shu yerda firmalar holati ko‘rinadi.')}
+      </div>`;
   }
 
   function renderFinance() {

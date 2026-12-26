@@ -181,3 +181,30 @@ create policy "sn_pfx_delete_own" on storage.objects for delete to authenticated
 );
 
 -- Eslatma: Saytning ro'yxatdan o'tish sahifasi yo'q. Supabase Auth > Users bo'limida o'zingiz uchun bitta user yarating.
+
+-- Bot natijalari (JShDS bot har firmadan keyin yozadi, panel ko'rsatadi)
+create table if not exists public.bot_results (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null references auth.users(id) on delete cascade,
+  firma_nomi text not null default '',
+  stir text not null,
+  period_key text not null check (period_key ~ '^\d{4}-(0[1-9]|1[0-2])$'),
+  natija text not null default '',
+  izoh text not null default '',
+  hisobot text not null default '',
+  tolovlar text not null default '',
+  aylanma text not null default '',
+  yetishmaydi text not null default '',
+  vaqt text not null default '',
+  updated_at timestamptz not null default now(),
+  unique (owner_id, stir, period_key)
+);
+alter table public.bot_results enable row level security;
+drop policy if exists "bot_res_select_own" on public.bot_results;
+drop policy if exists "bot_res_insert_own" on public.bot_results;
+drop policy if exists "bot_res_update_own" on public.bot_results;
+drop policy if exists "bot_res_delete_own" on public.bot_results;
+create policy "bot_res_select_own" on public.bot_results for select to authenticated using (owner_id = auth.uid());
+create policy "bot_res_insert_own" on public.bot_results for insert to authenticated with check (owner_id = auth.uid());
+create policy "bot_res_update_own" on public.bot_results for update to authenticated using (owner_id = auth.uid()) with check (owner_id = auth.uid());
+create policy "bot_res_delete_own" on public.bot_results for delete to authenticated using (owner_id = auth.uid());
